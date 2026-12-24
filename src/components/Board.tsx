@@ -34,7 +34,8 @@ interface BoardProps {
   onView: (memory: Memory) => void;
   onEdit: (memory: Memory) => void;
   onDelete: (id: string) => void;
-  onPin: (memory: Memory) => void;
+  /** `synced` is false when only the local copy was written. */
+  onPin: (memory: Memory, synced?: boolean) => void;
   /** Called with the fully re-ordered memories array after a drag-and-drop. */
   onReorder: (memories: Memory[]) => void;
   onSortChange: (mode: SortMode) => void;
@@ -174,8 +175,8 @@ export const Board: React.FC<BoardProps> = ({
       isPinned: !memory.isPinned,
       updatedAt: Date.now(),
     };
-    await apiService.saveMemory(updated);
-    onPin(updated);
+    const synced = await apiService.saveMemory(updated);
+    onPin(updated, synced);
   };
 
   // ---------------------------------------------------------------------------

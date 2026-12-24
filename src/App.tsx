@@ -180,8 +180,13 @@ const App: React.FC = () => {
     setDetailMemory((current) => (current?.id === id ? null : current));
   }, []);
 
-  const handlePinToggle = useCallback((updated: Memory) => {
+  const handlePinToggle = useCallback((updated: Memory, synced = true) => {
     setMemories((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+    if (!synced) {
+      setGlobalError(
+        `"${updated.title || 'Untitled'}" was ${updated.isPinned ? 'pinned' : 'unpinned'} on this device only; the server could not be reached.`,
+      );
+    }
   }, []);
 
   const handleReorder = useCallback(async (reordered: Memory[]) => {
@@ -351,7 +356,10 @@ const App: React.FC = () => {
       <main className="w-full max-w-[1920px] mx-auto px-6 py-6">
         {/* Global error banner */}
         {globalError && (
-          <div className="mb-4 px-4 py-3 bg-red-50 border border-red-200 rounded-xl text-sm text-red-700 flex items-center gap-3">
+          <div
+            role="alert"
+            className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 w-[min(640px,calc(100%-2rem))] px-4 py-3 bg-red-50 border border-red-200 rounded-xl shadow-lg text-sm text-red-700 flex items-center gap-3"
+          >
             <span className="text-base">⚠️</span>
             <span className="flex-1">{globalError}</span>
             <button
