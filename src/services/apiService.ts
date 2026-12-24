@@ -9,6 +9,7 @@
 import type { Memory, MemoryAttachment } from '../types/memory';
 import { database } from './database';
 import { loginModal } from '../components/LoginModal';
+import { timed, perfInfo, kb } from '../utils/perfLog';
 
 /** Hard 1 MB attachment cap – enforced client-side before the request is sent. */
 export const MAX_ATTACHMENT_BYTES = 1_048_576;
@@ -255,11 +256,17 @@ class ApiService {
   public async getMemories(): Promise<Memory[]> {
     let remoteMemories: Memory[] | null = null;
     try {
-      const res = await this.fetchWithAuth('/api/memories.php');
+      const res = await timed('load: GET memories (server response)', () =>
+        this.fetchWithAuth('/api/memories.php'),
+      );
       if (!res.ok) {
         throw new Error(`Server returned status: ${res.status}`);
       }
-      remoteMemories = (await res.json()) as Memory[];
+      remoteMemories = await timed(
+        'load: download + parse memories body',
+        () => res.json() as Promise<Memory[]>,
+        (list) => `${list.length} memories, content ${kb(list.reduce((n, m) => n + (m.contentHtml?.length ?? 0), 0))}`,
+      );
     } catch (err) {
       console.warn('Backend unreachable; falling back to IndexedDB cache', err);
       try {
@@ -274,19 +281,21 @@ class ApiService {
     }
 
     const loaded = remoteMemories ?? [];
-    await this.writeActiveCache(loaded);
+    await timed('load: write IndexedDB cache', () => this.writeActiveCache(loaded));
     return loaded.filter((memory) => memory.deletedAt == null);
   }
 
   public async getTrash(): Promise<Memory[]> {
     try {
-      const res = await this.fetchWithAuth('/api/memories.php?view=trash');
+      const res = await timed('load: GET trash', () =>
+        this.fetchWithAuth('/api/memories.php?view=trash'),
+      );
       if (!res.ok) {
         throw new Error(`Server returned status: ${res.status}`);
       }
       const trashed: Memory[] = await res.json();
       try {
-        await database.replaceTrashedMemories(trashed);
+        await timed('load: write trash cache', () => database.replaceTrashedMemories(trashed));
       } catch (err) {
         if (isCorruptCacheError(err)) {
           await database.resetBrokenCache();
@@ -320,11 +329,15 @@ class ApiService {
 
   public async saveMemory(memory: Memory): Promise<void> {
     try {
-      const res = await this.fetchWithAuth('/api/memories.php', {
-        method: 'POST',
-        headers: jsonHeaders,
-        body: JSON.stringify(toApiPayload(memory)),
-      });
+      const body = JSON.stringify(toApiPayload(memory));
+      perfInfo(`save: payload ${kb(body.length)} (content ${kb(memory.contentHtml.length)})`);
+      const res = await timed('save: POST memory', () =>
+        this.fetchWithAuth('/api/memories.php', {
+          method: 'POST',
+          headers: jsonHeaders,
+          body,
+        }),
+      );
 
       if (!res.ok) {
         throw new Error(`Failed to save memory to server: ${res.status}`);
@@ -332,7 +345,7 @@ class ApiService {
     } catch (err) {
       console.warn('Unable to sync save to server; persisting locally only', err);
     } finally {
-      await database.putMemory(memory);
+      await timed('save: write IndexedDB', () => database.putMemory(memory));
     }
   }
 

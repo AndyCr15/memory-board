@@ -62,6 +62,7 @@ import { apiService, MAX_ATTACHMENT_BYTES } from '../services/apiService';
 import { isSafeHref, normaliseLinkUrl, sanitiseAnchorsInHtml } from '../utils/sanitiser';
 import { CodeBlockView } from './CodeBlock';
 import { TagInput, normalizeTag } from './TagInput';
+import { timed, perfInfo } from '../utils/perfLog';
 
 // ---------------------------------------------------------------------------
 // Setup lowlight (syntax highlighting for code blocks)
@@ -406,7 +407,9 @@ export const MemoryEditorModal: React.FC<MemoryEditorModalProps> = ({
 
     // generateHTML uses only renderHTML() rules (pure schema path) so React
     // NodeView artefacts such as the "Copy" button are never stored.
+    const serialiseStart = performance.now();
     const contentHtml = generateHTML(editor.getJSON(), SERIALISATION_EXTENSIONS);
+    perfInfo(`save: serialise editor content ${Math.round(performance.now() - serialiseStart)} ms`);
     const scratch = document.createElement('div');
     scratch.innerHTML = contentHtml;
     const contentText = scratch.textContent?.replace(/\s+/g, ' ').trim() ?? '';
@@ -440,8 +443,10 @@ export const MemoryEditorModal: React.FC<MemoryEditorModalProps> = ({
     setError(null);
     setIsSaving(true);
     try {
-      await apiService.saveMemory(draft);
-      await onSave(draft);
+      await timed('save TOTAL', async () => {
+        await timed('save: apiService.saveMemory', () => apiService.saveMemory(draft));
+        await timed('save: refresh board (onSave)', () => onSave(draft));
+      });
       return true;
     } catch (err) {
       setError(`Failed to save: ${String(err)}`);

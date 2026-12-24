@@ -8,7 +8,7 @@
 // are rejected by the parent `onAddTag` handler.
 // =============================================================================
 
-import React, { useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
 
 export const normalizeTag = (raw: string): string =>
   raw.trim().toLowerCase().replace(/\s+/g, '-');
@@ -31,15 +31,14 @@ export const TagInput: React.FC<TagInputProps> = ({
   onAddTag,
   onRemoveTag,
 }) => {
-  const [menuOpen, setMenuOpen] = useState(false);
 
+  // Alphabetical, unselected tags, filtered by what is typed (prefix-insensitive
+  // to the leading '#'). Shown as clickable chips under the field.
   const suggestions = useMemo(() => {
-    const query = inputValue.trim().toLowerCase();
-    return existingTags.filter((t) => {
-      if (tags.includes(t)) return false;
-      if (!query) return true;
-      return t.includes(query);
-    });
+    const query = normalizeTag(inputValue.replace(/^#/, ''));
+    return [...new Set(existingTags)]
+      .filter((t) => !tags.includes(t) && (!query || t.includes(query)))
+      .sort((a, b) => a.localeCompare(b));
   }, [existingTags, tags, inputValue]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -48,8 +47,6 @@ export const TagInput: React.FC<TagInputProps> = ({
       if (inputValue.trim()) onAddTag(inputValue);
     } else if (e.key === 'Backspace' && !inputValue && tags.length > 0) {
       onRemoveTag(tags[tags.length - 1]);
-    } else if (e.key === 'Escape') {
-      setMenuOpen(false);
     }
   };
 
@@ -86,45 +83,43 @@ export const TagInput: React.FC<TagInputProps> = ({
           </span>
         ))}
       </div>
-      <div className="relative">
-        <input
-          type="text"
-          value={inputValue}
-          onChange={(e) => {
-            onInputChange(e.target.value);
-            setMenuOpen(true);
-          }}
-          onKeyDown={handleKeyDown}
-          onFocus={() => setMenuOpen(true)}
-          onBlur={() => {
-            if (inputValue.trim()) onAddTag(inputValue);
-            setMenuOpen(false);
-          }}
-          placeholder="Add a tag… (Enter or comma to confirm)"
-          className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-300 transition"
-          autoComplete="off"
-          aria-autocomplete="list"
-          aria-expanded={menuOpen && suggestions.length > 0}
-        />
-        {menuOpen && suggestions.length > 0 && (
-          <ul
-            role="listbox"
-            className="absolute z-20 left-0 right-0 mt-1 max-h-40 overflow-y-auto bg-white border border-gray-200 rounded-lg shadow-lg py-1"
-          >
-            {suggestions.map((tag) => (
-              <li key={tag} role="option">
-                <button
-                  type="button"
-                  onMouseDown={(e) => handleSuggestionMouseDown(e, tag)}
-                  className="w-full text-left px-3 py-1.5 text-sm text-gray-700 hover:bg-indigo-50 hover:text-indigo-700"
-                >
-                  #{tag}
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
+      <input
+        type="text"
+        value={inputValue}
+        onChange={(e) => onInputChange(e.target.value)}
+        onKeyDown={handleKeyDown}
+        onBlur={() => {
+          if (inputValue.trim()) onAddTag(inputValue);
+        }}
+        placeholder="Add a tag… (Enter or comma to confirm)"
+        className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-300 transition"
+        autoComplete="off"
+        aria-label="Add a tag"
+      />
+      {suggestions.length > 0 && (
+        <div
+          className="flex flex-wrap gap-1.5 mt-2 max-h-28 overflow-y-auto"
+          aria-label="Existing tags"
+        >
+          {suggestions.map((tag) => (
+            <button
+              key={tag}
+              type="button"
+              onMouseDown={(e) => handleSuggestionMouseDown(e, tag)}
+              onClick={(e) => {
+                // Keyboard activation (Enter/Space) fires click without mousedown.
+                if (e.detail === 0) onAddTag(tag);
+              }}
+              className="px-2.5 py-0.5 rounded-full text-xs font-medium border border-gray-200 bg-gray-50 text-gray-600 hover:bg-indigo-50 hover:border-indigo-200 hover:text-indigo-700 transition-colors"
+            >
+              #{tag}
+            </button>
+          ))}
+        </div>
+      )}
+      {suggestions.length === 0 && inputValue.trim() && (
+        <p className="mt-2 text-xs text-gray-400">No matching tags. Press Enter to add a new one.</p>
+      )}
     </div>
   );
 };

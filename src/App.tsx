@@ -32,6 +32,7 @@ import { exportBackup, importBackup } from './services/exportImportService';
 import type { Memory, SortMode } from './types/memory';
 import { parseMemoryHash, setMemoryHash, clearMemoryHash } from './utils/memoryLink';
 import { markdownToMemoryDraft } from './services/markdownService';
+import { timed } from './utils/perfLog';
 
 const App: React.FC = () => {
   // ---- Core state ---------------------------------------------------------
@@ -62,10 +63,10 @@ const App: React.FC = () => {
   const loadMemories = useCallback(async () => {
     try {
       setIsLoading(true);
-      const loaded = await apiService.getMemories();
+      const loaded = await timed('load: getMemories total', () => apiService.getMemories());
       setMemories(loaded.filter((memory) => memory.deletedAt == null));
       try {
-        setTrash(await apiService.getTrash());
+        setTrash(await timed('load: getTrash total', () => apiService.getTrash()));
       } catch (trashError) {
         console.warn('Unable to load Trash', trashError);
       }

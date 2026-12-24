@@ -48,4 +48,24 @@ describe('TagInput suggestion selection', () => {
     expect(screen.queryByRole('button', { name: '#typescript' })).toBeNull();
     expect(screen.getByRole('button', { name: '#git' })).toBeTruthy();
   });
+
+  it('lists tags alphabetically and filters by typed text', () => {
+    const props = {
+      tags: [],
+      onInputChange: vi.fn(),
+      existingTags: ['server', 'home', 'report', 'homelab'],
+      onAddTag: vi.fn(),
+      onRemoveTag: vi.fn(),
+    };
+    const { rerender } = render(<TagInput {...props} inputValue="" />);
+    const names = screen
+      .getAllByRole('button')
+      .map((b) => b.textContent)
+      .filter((t) => t?.startsWith('#'));
+    expect(names).toEqual(['#home', '#homelab', '#report', '#server']);
+
+    rerender(<TagInput {...props} inputValue="#hom" />);
+    expect(screen.queryByRole('button', { name: '#server' })).toBeNull();
+    expect(screen.getByRole('button', { name: '#homelab' })).toBeTruthy();
+  });
 });
