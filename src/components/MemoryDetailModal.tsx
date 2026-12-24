@@ -33,8 +33,11 @@ import React, {
   useEffect,
   useMemo,
   useRef,
+  useState,
 } from 'react';
 import type { Memory, MemoryAttachment } from '../types/memory';
+import { memoryLinkUrl } from '../utils/memoryLink';
+import { downloadMemoryAsMarkdown } from '../services/markdownService';
 import { resolveMemoryTheme } from '../types/memory';
 import { sanitizeHtml } from '../services/sanitizer';
 import { formatBytes } from '../services/imageOptimizer';
@@ -201,6 +204,31 @@ export const MemoryDetailModal: React.FC<MemoryDetailModalProps> = ({
     onEdit(memory);              // → setEditorOpen(true) + setEditingMemory(memory)
   }, [memory, onEdit]);
 
+  /** Copies a shareable `#/memory/<id>` link to the clipboard. */
+  const [linkStatus, setLinkStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const handleCopyLink = useCallback(async () => {
+    try {
+      await navigator.clipboard.writeText(memoryLinkUrl(memory.id));
+      setLinkStatus('copied');
+    } catch {
+      setLinkStatus('failed');
+    }
+    setTimeout(() => setLinkStatus('idle'), 2000);
+  }, [memory.id]);
+
+  /** Downloads this memory as a .md file; warns if embedded images were left out. */
+  const handleExportMarkdown = useCallback(() => {
+    const { skippedImages } = downloadMemoryAsMarkdown(memory);
+    const skippedFiles = memory.attachments.length;
+    if (skippedImages > 0 || skippedFiles > 0) {
+      const parts = [
+        skippedImages > 0 ? `${skippedImages} embedded image${skippedImages === 1 ? '' : 's'}` : '',
+        skippedFiles > 0 ? `${skippedFiles} attachment${skippedFiles === 1 ? '' : 's'}` : '',
+      ].filter(Boolean);
+      window.alert(`Exported. ${parts.join(' and ')} could not be included in the Markdown file.`);
+    }
+  }, [memory]);
+
   /**
    * Backdrop-click detection: when showModal() is active the dialog element's
    * hit area covers the entire viewport.  Clicks on its background (outside the
@@ -290,6 +318,26 @@ export const MemoryDetailModal: React.FC<MemoryDetailModalProps> = ({
               )}
             </h2>
             <div className="flex items-center gap-0.5 shrink-0 -mt-0.5">
+              <button
+                type="button"
+                onClick={() => { void handleCopyLink(); }}
+                className="theme-header-fg h-8 px-2 flex items-center justify-center text-xs font-medium rounded-lg hover:bg-black/10 transition-colors"
+                title="Copy link to this memory"
+                aria-label="Copy link to this memory"
+              >
+                <span aria-live="polite">
+                  {linkStatus === 'copied' ? '✓ Copied' : linkStatus === 'failed' ? 'Copy failed' : '🔗 Copy link'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExportMarkdown}
+                className="theme-header-fg h-8 px-2 flex items-center justify-center text-xs font-medium rounded-lg hover:bg-black/10 transition-colors"
+                title="Download as Markdown (.md)"
+                aria-label="Download as Markdown"
+              >
+                ⬇ Markdown
+              </button>
               <button
                 type="button"
                 onClick={handleEdit}

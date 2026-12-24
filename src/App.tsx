@@ -30,6 +30,8 @@ import { updateMemoryOrder } from './services/database';
 import { apiService } from './services/apiService';
 import { exportBackup, importBackup } from './services/exportImportService';
 import type { Memory, SortMode } from './types/memory';
+import { parseMemoryHash, setMemoryHash, clearMemoryHash } from './utils/memoryLink';
+import { markdownToMemoryDraft } from './services/markdownService';
 
 const App: React.FC = () => {
   // ---- Core state ---------------------------------------------------------
@@ -96,6 +98,40 @@ const App: React.FC = () => {
     });
   }, [loadMemories]);
 
+  // ---- Deep links (#/memory/<id>) -----------------------------------------
+  // The linked id waits here until the user is signed in and memories have
+  // loaded, so a link opened while logged out opens after login.
+  const [linkedMemoryId, setLinkedMemoryId] = useState<string | null>(() =>
+    parseMemoryHash(window.location.hash),
+  );
+
+  useEffect(() => {
+    const onHashChange = () => {
+      const id = parseMemoryHash(window.location.hash);
+      setLinkedMemoryId(id);
+      if (!id) setDetailMemory(null); // Back button closes the detail view
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  useEffect(() => {
+    if (!linkedMemoryId || !sessionUsername || isLoading) return;
+    const found = memories.find((memory) => memory.id === linkedMemoryId);
+    if (found) {
+      setDetailMemory(found);
+    } else {
+      const inTrash = trash.some((memory) => memory.id === linkedMemoryId);
+      setGlobalError(
+        inTrash
+          ? 'The linked memory is in Trash. Restore it to view it.'
+          : 'The linked memory could not be found. It may have been deleted.',
+      );
+      clearMemoryHash();
+    }
+    setLinkedMemoryId(null);
+  }, [linkedMemoryId, sessionUsername, isLoading, memories, trash]);
+
   // ---- CRUD handlers ------------------------------------------------------
 
   const handleSaveMemory = useCallback(
@@ -150,11 +186,13 @@ const App: React.FC = () => {
   /** Opens the read-only detail view for a card click. */
   const handleViewMemory = useCallback((memory: Memory) => {
     setDetailMemory(memory);
+    setMemoryHash(memory.id);
   }, []);
 
   /** Called by MemoryDetailModal's 'close' event → clears detailMemory. */
   const handleDetailClose = useCallback(() => {
     setDetailMemory(null);
+    clearMemoryHash();
   }, []);
 
   /**
@@ -196,6 +234,20 @@ const App: React.FC = () => {
       );
     } catch (err) {
       setGlobalError(`Import failed: ${String(err)}`);
+    }
+  };
+
+  /** Opens an unsaved draft from a .md file in the editor for review. */
+  const handleImportMarkdown = async (file: File) => {
+    try {
+      setGlobalError(null);
+      if (file.size > 2 * 1024 * 1024) throw new Error('File is larger than 2 MB.');
+      const draft = markdownToMemoryDraft(await file.text(), file.name, memories.length);
+      setTrashOpen(false);
+      openEditorFor(draft);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setGlobalError(`Markdown import failed: ${message}`);
     }
   };
 
@@ -263,6 +315,7 @@ const App: React.FC = () => {
             </button>
             <SettingsMenu
               onImport={(file) => { void handleImport(file); }}
+              onImportMarkdown={(file) => { void handleImportMarkdown(file); }}
               onExport={() => { void handleExport(); }}
               onEditTags={() => setEditTagsOpen(true)}
               onLogout={() => { void apiService.logout(); }}

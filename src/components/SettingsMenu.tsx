@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 
 interface SettingsMenuProps {
   onImport: (file: File) => void;
+  onImportMarkdown: (file: File) => void;
   onExport: () => void;
   onEditTags: () => void;
   onLogout: () => void;
@@ -9,6 +10,7 @@ interface SettingsMenuProps {
 
 export const SettingsMenu: React.FC<SettingsMenuProps> = ({
   onImport,
+  onImportMarkdown,
   onExport,
   onEditTags,
   onLogout,
@@ -16,6 +18,7 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
+  const markdownInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -66,6 +69,14 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
             type="button"
             role="menuitem"
             className="block w-full text-left px-3 py-2 text-sm text-gray-700 hover:bg-gray-50"
+            onClick={() => choose(() => markdownInputRef.current?.click())}
+          >
+            Import Markdown
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="block w-full text-left px-3 py-2 text-sm text-gray-700 hover:bg-gray-50"
             onClick={() => choose(onExport)}
           >
             Export
@@ -97,6 +108,17 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
         onChange={(event) => {
           const file = event.target.files?.[0];
           if (file) onImport(file);
+          event.target.value = '';
+        }}
+      />
+      <input
+        ref={markdownInputRef}
+        type="file"
+        accept=".md,.markdown,.txt,text/markdown,text/plain"
+        className="hidden"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          if (file) onImportMarkdown(file);
           event.target.value = '';
         }}
       />

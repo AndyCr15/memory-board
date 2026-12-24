@@ -23,3 +23,5 @@ api/uploads/*
 # PHP session files (isolated from shared-host GC)
 api/sessions/*
 !api/sessions/.htaccess
+
+repomix-output.xml
