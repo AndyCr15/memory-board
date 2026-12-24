@@ -3,6 +3,34 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/config.php';
 
+// -----------------------------------------------------------------------------
+// Server-Timing: per-step durations, readable in DevTools (Network → Timing)
+// and logged by the client as [perf] server lines.
+// -----------------------------------------------------------------------------
+$GLOBALS['__timingMarks'] = [];
+$GLOBALS['__timingLast'] = (float) ($_SERVER['REQUEST_TIME_FLOAT'] ?? microtime(true));
+
+/** Records the time since the previous mark under $name (ms). */
+function timingMark(string $name): void {
+    $now = microtime(true);
+    $GLOBALS['__timingMarks'][] = [$name, ($now - $GLOBALS['__timingLast']) * 1000];
+    $GLOBALS['__timingLast'] = $now;
+}
+
+/** Sends the Server-Timing header. Call before the response body is echoed. */
+function sendServerTiming(): void {
+    if (headers_sent()) return;
+    $parts = [];
+    $start = (float) ($_SERVER['REQUEST_TIME_FLOAT'] ?? $GLOBALS['__timingLast']);
+    foreach ($GLOBALS['__timingMarks'] as [$name, $ms]) {
+        $parts[] = sprintf('%s;dur=%.1f', preg_replace('/[^a-z0-9_-]/i', '-', $name), $ms);
+    }
+    $parts[] = sprintf('total;dur=%.1f', (microtime(true) - $start) * 1000);
+    header('Server-Timing: ' . implode(', ', $parts));
+}
+
+timingMark('php-boot'); // request received → scripts loaded
+
 function getDatabaseConnection(): PDO {
     static $pdo = null;
 
@@ -17,6 +45,7 @@ function getDatabaseConnection(): PDO {
 
         try {
             $pdo = new PDO($dsn, DB_USER, DB_PASS, $options);
+            timingMark('db-connect');
         } catch (PDOException $e) {
             http_response_code(500);
             header('Content-Type: application/json; charset=UTF-8');
@@ -30,6 +59,7 @@ function getDatabaseConnection(): PDO {
         } catch (Throwable $e) {
             // Core tables may already exist; remember-token table is optional.
         }
+        timingMark('db-schema');
     }
 
     return $pdo;

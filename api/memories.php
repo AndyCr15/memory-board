@@ -6,6 +6,7 @@ require_once __DIR__ . '/db.php';
 header('Content-Type: application/json; charset=UTF-8');
 
 $userId = requireAuthenticatedUserId();
+timingMark('auth-session');
 $pdo = getDatabaseConnection();
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
@@ -48,7 +49,9 @@ function handleListMemories(PDO $pdo, int $userId, bool $trash): void {
     );
     $stmt->bindValue(':userId', $userId, PDO::PARAM_INT);
     $stmt->execute();
+    timingMark('query');
     $rows = $stmt->fetchAll();
+    timingMark('fetch-rows');
 
     $memories = array_map(static function (array $row) use ($userId): array {
         // Never expose another tenant — the query already filters, but the
@@ -67,8 +70,12 @@ function handleListMemories(PDO $pdo, int $userId, bool $trash): void {
         $row['colorTheme'] = (string) ($row['colorTheme'] ?? 'note-paper');
         return $row;
     }, $rows);
+    timingMark('shape');
 
-    echo json_encode($memories);
+    $json = json_encode($memories);
+    timingMark('encode');
+    sendServerTiming();
+    echo $json;
 }
 
 function handleSoftDeleteMemory(PDO $pdo, int $userId): void {
@@ -171,6 +178,7 @@ function handleUpsertMemory(PDO $pdo, int $userId): void {
     $ownerStmt->bindValue(':id', $id, PDO::PARAM_STR);
     $ownerStmt->execute();
     $existing = $ownerStmt->fetch();
+    timingMark('owner-check');
 
     if ($existing !== false && (int) $existing['userId'] !== $userId) {
         http_response_code(403);
@@ -228,7 +236,9 @@ function handleUpsertMemory(PDO $pdo, int $userId): void {
     $stmt->bindValue(':orderIndex', $orderIndex, PDO::PARAM_INT);
     $stmt->bindValue(':updatedAt', $updatedAt, PDO::PARAM_INT);
     $stmt->execute();
+    timingMark('write');
 
+    sendServerTiming();
     echo json_encode(['success' => true, 'id' => $id]);
 }
 

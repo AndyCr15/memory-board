@@ -36,4 +36,19 @@ export const perfInfo = (message: string): void => {
   if (enabled()) console.info(`[perf] ${message}`);
 };
 
-export const kb = (chars: number): string => `${(chars / 1024).toFixed(1)} KB`;
+/** Logs the server's own step timings from a Server-Timing header, if present. */
+export const logServerTiming = (label: string, res: Response | undefined): void => {
+  const header = res?.headers?.get?.('Server-Timing');
+  if (!header || !enabled()) return;
+  const steps = header
+    .split(',')
+    .map((part) => {
+      const [name, ...params] = part.trim().split(';');
+      const dur = params.find((p) => p.trim().startsWith('dur='));
+      return `${name}=${dur ? Math.round(Number(dur.split('=')[1])) : '?'}ms`;
+    })
+    .join('  ');
+  console.info(`[perf] ${label} server steps: ${steps}`);
+};
+
+export const kb =(chars: number): string => `${(chars / 1024).toFixed(1)} KB`;

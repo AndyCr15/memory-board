@@ -9,7 +9,7 @@
 import type { Memory, MemoryAttachment } from '../types/memory';
 import { database } from './database';
 import { loginModal } from '../components/LoginModal';
-import { timed, perfInfo, kb } from '../utils/perfLog';
+import { timed, perfInfo, kb, logServerTiming } from '../utils/perfLog';
 
 /** Hard 1 MB attachment cap – enforced client-side before the request is sent. */
 export const MAX_ATTACHMENT_BYTES = 1_048_576;
@@ -259,6 +259,7 @@ class ApiService {
       const res = await timed('load: GET memories (server response)', () =>
         this.fetchWithAuth('/api/memories.php'),
       );
+      logServerTiming('load: GET memories', res);
       if (!res.ok) {
         throw new Error(`Server returned status: ${res.status}`);
       }
@@ -290,6 +291,7 @@ class ApiService {
       const res = await timed('load: GET trash', () =>
         this.fetchWithAuth('/api/memories.php?view=trash'),
       );
+      logServerTiming('load: GET trash', res);
       if (!res.ok) {
         throw new Error(`Server returned status: ${res.status}`);
       }
@@ -344,6 +346,7 @@ class ApiService {
           body,
         }),
       );
+      logServerTiming('save: POST memory', res);
 
       if (!res.ok) {
         throw new Error(`Failed to save memory to server: ${res.status}`);
