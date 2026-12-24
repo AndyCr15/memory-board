@@ -137,9 +137,9 @@ const App: React.FC = () => {
 
   const handleSaveMemory = useCallback(
     async (saved: Memory) => {
-      // Editor already persisted via apiService.saveMemory() (server + IndexedDB).
-      // Update the board in place rather than re-downloading every memory and
-      // the Trash, which cost ~4 s per save.
+      // Optimistic save: show the change and close the editor immediately,
+      // then upload in the background. apiService.saveMemory always writes the
+      // IndexedDB copy; it resolves false if the server did not accept it.
       setMemories((prev) =>
         prev.some((m) => m.id === saved.id)
           ? prev.map((m) => (m.id === saved.id ? saved : m))
@@ -147,6 +147,21 @@ const App: React.FC = () => {
       );
       setEditorOpen(false);
       setEditingMemory(null);
+
+      const name = saved.title || 'Untitled';
+      void timed('save: background upload', () => apiService.saveMemory(saved))
+        .then((synced) => {
+          if (!synced) {
+            setGlobalError(
+              `"${name}" was saved on this device but could not be uploaded to the server. ` +
+                'It will be lost on other devices until you save it again.',
+            );
+          }
+        })
+        .catch((err: unknown) => {
+          const message = err instanceof Error ? err.message : String(err);
+          setGlobalError(`Saving "${name}" failed: ${message}`);
+        });
     },
     [],
   );

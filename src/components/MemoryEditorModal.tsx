@@ -443,10 +443,9 @@ export const MemoryEditorModal: React.FC<MemoryEditorModalProps> = ({
     setError(null);
     setIsSaving(true);
     try {
-      await timed('save TOTAL', async () => {
-        await timed('save: apiService.saveMemory', () => apiService.saveMemory(draft));
-        await timed('save: refresh board (onSave)', () => onSave(draft));
-      });
+      // The parent updates the board, closes the editor and uploads in the
+      // background, so the user does not wait on the server.
+      await timed('save: hand off to board (editor closes)', () => onSave(draft));
       return true;
     } catch (err) {
       setError(`Failed to save: ${String(err)}`);

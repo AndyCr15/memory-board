@@ -327,7 +327,13 @@ class ApiService {
     }
   }
 
-  public async saveMemory(memory: Memory): Promise<void> {
+  /**
+   * Saves to the server and always writes the IndexedDB copy.
+   * Resolves true when the server accepted it, false when only the local
+   * copy was written (offline, server error).
+   */
+  public async saveMemory(memory: Memory): Promise<boolean> {
+    let synced = false;
     try {
       const body = JSON.stringify(toApiPayload(memory));
       perfInfo(`save: payload ${kb(body.length)} (content ${kb(memory.contentHtml.length)})`);
@@ -342,11 +348,13 @@ class ApiService {
       if (!res.ok) {
         throw new Error(`Failed to save memory to server: ${res.status}`);
       }
+      synced = true;
     } catch (err) {
       console.warn('Unable to sync save to server; persisting locally only', err);
     } finally {
       await timed('save: write IndexedDB', () => database.putMemory(memory));
     }
+    return synced;
   }
 
   /**
