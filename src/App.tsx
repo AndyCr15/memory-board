@@ -136,14 +136,19 @@ const App: React.FC = () => {
   // ---- CRUD handlers ------------------------------------------------------
 
   const handleSaveMemory = useCallback(
-    async (_memory: Memory) => {
-      // Editor already persisted via apiService.saveMemory(); refresh from
-      // the API (or IndexedDB fallback) so the board matches the server.
-      await loadMemories();
+    async (saved: Memory) => {
+      // Editor already persisted via apiService.saveMemory() (server + IndexedDB).
+      // Update the board in place rather than re-downloading every memory and
+      // the Trash, which cost ~4 s per save.
+      setMemories((prev) =>
+        prev.some((m) => m.id === saved.id)
+          ? prev.map((m) => (m.id === saved.id ? saved : m))
+          : [...prev, saved],
+      );
       setEditorOpen(false);
       setEditingMemory(null);
     },
-    [loadMemories],
+    [],
   );
 
   const handleDeleteMemory = useCallback((id: string) => {
