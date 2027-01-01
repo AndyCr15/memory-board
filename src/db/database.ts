@@ -202,6 +202,7 @@ export const replaceAllInDatabase = async (
     ]);
     const pendingIds = new Set(pending.map((item) => item.id));
     const incomingIds = new Set(memories.map((memory) => memory.id));
+    const existingById = new Map(existing.map((row) => [row.id, row]));
     for (const row of existing) {
       if (pendingIds.has(row.id)) continue;
       if (row.deletedAt != null && !incomingIds.has(row.id)) continue;
@@ -210,6 +211,24 @@ export const replaceAllInDatabase = async (
     }
     for (const memory of memories) {
       if (pendingIds.has(memory.id)) continue;
+      // Preserve an already-cached full contentHtml when refreshing from a
+      // summary list whose updatedAt matches the local copy.
+      const prior = existingById.get(memory.id);
+      if (
+        memory.isSummary &&
+        prior &&
+        !prior.isSummary &&
+        prior.updatedAt === memory.updatedAt &&
+        prior.contentHtml
+      ) {
+        await upsertMemoryRecords(db, {
+          ...memory,
+          contentHtml: prior.contentHtml,
+          isSummary: false,
+          deletedAt: null,
+        });
+        continue;
+      }
       await upsertMemoryRecords(db, { ...memory, deletedAt: null });
     }
   });

@@ -40,12 +40,18 @@ if ($authType === 'token') {
 
 switch ($method) {
     case 'GET':
+        $singleId = trim((string) ($_GET['id'] ?? ''));
+        if ($singleId !== '') {
+            handleGetMemory($pdo, $userId, $singleId);
+            break;
+        }
+        $view = (string) ($_GET['view'] ?? '');
         $query = trim((string) ($_GET['q'] ?? ''));
         $tagParam = trim((string) ($_GET['tag'] ?? ''));
         $tags = $tagParam === ''
             ? []
             : array_values(array_filter(array_map('normaliseTag', explode(',', $tagParam))));
-        handleListMemories($pdo, $userId, (string) ($_GET['view'] ?? '') === 'trash', $query, $tags);
+        handleListMemories($pdo, $userId, $view === 'trash', $query, $tags, $view === 'summary');
         break;
     case 'POST':
     case 'PUT':
@@ -58,6 +64,8 @@ switch ($method) {
             handleEmptyTrash($pdo, $userId);
         } elseif ($action === 'rename-tag') {
             handleRenameTag($pdo, $userId);
+        } elseif ($action === 'reorder') {
+            handleReorderMemories($pdo, $userId);
         } else {
             handleUpsertMemory($pdo, $userId);
         }
@@ -75,10 +83,60 @@ switch ($method) {
         break;
 }
 
-function handleListMemories(PDO $pdo, int $userId, bool $trash, string $query = '', array $tagFilters = []): void {
-    $deletedClause = $trash ? 'deletedAt IS NOT NULL' : 'deletedAt IS NULL';
+function shapeMemoryRow(array $row, int $userId, bool $summary = false): array {
+    // Never expose another tenant — the query already filters, but the
+    // response still must not rewrite userId.
+    $row['userId'] = $userId;
+    $row['tags'] = json_decode((string) ($row['tags'] ?? '[]'), true) ?: [];
+    $row['attachments'] = json_decode((string) ($row['attachments'] ?? '[]'), true) ?: [];
+    $row['isPinned'] = (bool) $row['isPinned'];
+    $row['orderIndex'] = (int) ($row['orderIndex'] ?? 0);
+    $row['createdAt'] = (int) $row['createdAt'];
+    $row['updatedAt'] = (int) $row['updatedAt'];
+    $row['deletedAt'] = isset($row['deletedAt']) && $row['deletedAt'] !== null
+        ? (int) $row['deletedAt']
+        : null;
+    $row['contentText'] = (string) ($row['contentText'] ?? '');
+    $row['colorTheme'] = (string) ($row['colorTheme'] ?? 'note-paper');
+    if ($summary) {
+        $row['contentHtml'] = '';
+        $row['isSummary'] = true;
+    }
+    return $row;
+}
+
+function handleGetMemory(PDO $pdo, int $userId, string $id): void {
     $stmt = $pdo->prepare(
-        "SELECT * FROM memories WHERE userId = :userId AND {$deletedClause} ORDER BY isPinned DESC, updatedAt DESC"
+        'SELECT * FROM memories WHERE id = :id AND userId = :userId LIMIT 1'
+    );
+    $stmt->bindValue(':id', $id, PDO::PARAM_STR);
+    $stmt->bindValue(':userId', $userId, PDO::PARAM_INT);
+    $stmt->execute();
+    $row = $stmt->fetch();
+
+    if ($row === false) {
+        http_response_code(404);
+        echo json_encode(['error' => 'Memory not found']);
+        exit;
+    }
+
+    echo json_encode(shapeMemoryRow($row, $userId, false));
+}
+
+function handleListMemories(
+    PDO $pdo,
+    int $userId,
+    bool $trash,
+    string $query = '',
+    array $tagFilters = [],
+    bool $summary = false
+): void {
+    $deletedClause = $trash ? 'deletedAt IS NOT NULL' : 'deletedAt IS NULL';
+    $columns = $summary
+        ? 'id, userId, title, contentText, tags, attachments, colorTheme, isPinned, orderIndex, createdAt, updatedAt, deletedAt'
+        : '*';
+    $stmt = $pdo->prepare(
+        "SELECT {$columns} FROM memories WHERE userId = :userId AND {$deletedClause} ORDER BY isPinned DESC, updatedAt DESC"
     );
     $stmt->bindValue(':userId', $userId, PDO::PARAM_INT);
     $stmt->execute();
@@ -86,23 +144,10 @@ function handleListMemories(PDO $pdo, int $userId, bool $trash, string $query = 
     $rows = $stmt->fetchAll();
     timingMark('fetch-rows');
 
-    $memories = array_map(static function (array $row) use ($userId): array {
-        // Never expose another tenant — the query already filters, but the
-        // response still must not rewrite userId.
-        $row['userId'] = $userId;
-        $row['tags'] = json_decode((string) ($row['tags'] ?? '[]'), true) ?: [];
-        $row['attachments'] = json_decode((string) ($row['attachments'] ?? '[]'), true) ?: [];
-        $row['isPinned'] = (bool) $row['isPinned'];
-        $row['orderIndex'] = (int) ($row['orderIndex'] ?? 0);
-        $row['createdAt'] = (int) $row['createdAt'];
-        $row['updatedAt'] = (int) $row['updatedAt'];
-        $row['deletedAt'] = isset($row['deletedAt']) && $row['deletedAt'] !== null
-            ? (int) $row['deletedAt']
-            : null;
-        $row['contentText'] = (string) ($row['contentText'] ?? '');
-        $row['colorTheme'] = (string) ($row['colorTheme'] ?? 'note-paper');
-        return $row;
-    }, $rows);
+    $memories = array_map(
+        static fn (array $row): array => shapeMemoryRow($row, $userId, $summary),
+        $rows
+    );
 
     if ($query !== '') {
         $needle = strtolower($query);
@@ -430,6 +475,45 @@ function handleRenameTag(PDO $pdo, int $userId): void {
         }
         http_response_code(500);
         echo json_encode(['error' => 'Tag rename failed']);
+    }
+}
+
+function handleReorderMemories(PDO $pdo, int $userId): void {
+    $raw = file_get_contents('php://input');
+    $payload = json_decode(is_string($raw) ? $raw : '', true);
+    $items = is_array($payload) && isset($payload['items']) && is_array($payload['items'])
+        ? $payload['items']
+        : null;
+
+    if ($items === null) {
+        http_response_code(400);
+        echo json_encode(['error' => 'Malformed input: items array required']);
+        exit;
+    }
+
+    $stmt = $pdo->prepare(
+        'UPDATE memories SET orderIndex = :orderIndex WHERE id = :id AND userId = :userId'
+    );
+
+    try {
+        $pdo->beginTransaction();
+        foreach ($items as $item) {
+            if (!is_array($item)) continue;
+            $id = (string) ($item['id'] ?? '');
+            if ($id === '' || strlen($id) > 36) continue;
+            $stmt->bindValue(':orderIndex', (int) ($item['orderIndex'] ?? 0), PDO::PARAM_INT);
+            $stmt->bindValue(':id', $id, PDO::PARAM_STR);
+            $stmt->bindValue(':userId', $userId, PDO::PARAM_INT);
+            $stmt->execute();
+        }
+        $pdo->commit();
+        echo json_encode(['success' => true, 'count' => count($items)]);
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        http_response_code(500);
+        echo json_encode(['error' => 'Reorder transaction failed']);
     }
 }
 

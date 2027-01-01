@@ -65,7 +65,9 @@ const App: React.FC = () => {
   const loadMemories = useCallback(async () => {
     try {
       setIsLoading(true);
-      const loaded = await timed('load: getMemories total', () => apiService.getMemories());
+      const loaded = await timed('load: getMemories total', () =>
+        apiService.getMemories({ summary: true }),
+      );
       setMemories(loaded.filter((memory) => memory.deletedAt == null));
       try {
         setTrash(await timed('load: getTrash total', () => apiService.getTrash()));
@@ -134,6 +136,13 @@ const App: React.FC = () => {
     const found = memories.find((memory) => memory.id === linkedMemoryId);
     if (found) {
       setDetailMemory(found);
+      if (found.isSummary) {
+        void apiService.getMemory(found.id).then((full) => {
+          if (!full) return;
+          setMemories((prev) => prev.map((m) => (m.id === full.id ? full : m)));
+          setDetailMemory((current) => (current?.id === full.id ? full : current));
+        });
+      }
     } else {
       const inTrash = trash.some((memory) => memory.id === linkedMemoryId);
       setGlobalError(
@@ -212,9 +221,10 @@ const App: React.FC = () => {
     });
     setSortMode('custom');
 
+    const updates = withIndex.map((m) => ({ id: m.id, orderIndex: m.orderIndex }));
     try {
-      await Promise.all(withIndex.map((m) => apiService.saveMemory(m)));
-      await updateMemoryOrder(withIndex.map((m) => ({ id: m.id, orderIndex: m.orderIndex })));
+      await apiService.reorderMemories(updates);
+      await updateMemoryOrder(updates);
     } catch (err) {
       setGlobalError(`Reorder failed: ${String(err)}`);
     }
@@ -222,11 +232,24 @@ const App: React.FC = () => {
 
   // ---- Detail modal helpers -----------------------------------------------
 
+  const ensureFullMemory = useCallback(async (memory: Memory): Promise<Memory> => {
+    if (!memory.isSummary) return memory;
+    const full = await apiService.getMemory(memory.id);
+    if (!full) return memory;
+    setMemories((prev) => prev.map((m) => (m.id === full.id ? full : m)));
+    return full;
+  }, []);
+
   /** Opens the read-only detail view for a card click. */
   const handleViewMemory = useCallback((memory: Memory) => {
     setDetailMemory(memory);
     setMemoryHash(memory.id);
-  }, []);
+    if (memory.isSummary) {
+      void ensureFullMemory(memory).then((full) => {
+        setDetailMemory((current) => (current?.id === full.id ? full : current));
+      });
+    }
+  }, [ensureFullMemory]);
 
   /** Called by MemoryDetailModal's 'close' event → clears detailMemory. */
   const handleDetailClose = useCallback(() => {
@@ -241,14 +264,28 @@ const App: React.FC = () => {
    * changes into a single render cycle.
    */
   const handleEditFromDetail = useCallback((memory: Memory) => {
-    setEditorOpen(true);
-    setEditingMemory(memory);
-  }, []);
+    void ensureFullMemory(memory).then((full) => {
+      setEditingMemory(full);
+      setEditorOpen(true);
+    });
+  }, [ensureFullMemory]);
 
   // ---- Editor helpers -----------------------------------------------------
 
   const openEditorFor = (memory?: Memory) => {
-    setEditingMemory(memory ?? null);
+    if (!memory) {
+      setEditingMemory(null);
+      setEditorOpen(true);
+      return;
+    }
+    if (memory.isSummary) {
+      void ensureFullMemory(memory).then((full) => {
+        setEditingMemory(full);
+        setEditorOpen(true);
+      });
+      return;
+    }
+    setEditingMemory(memory);
     setEditorOpen(true);
   };
 

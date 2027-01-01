@@ -142,4 +142,42 @@ describe('MemoryEditorModal backdrop click', () => {
       expect(screen.getByRole('button', { name: THEME_CLASSES[theme].label })).toBeTruthy();
     }
   });
+
+  it('closes the inline link prompt on Escape without closing the editor', async () => {
+    const { onClose } = renderEditor();
+    await screen.findByPlaceholderText('Memory title…');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Link' }));
+    expect(screen.getByLabelText('Link URL')).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByLabelText('Link URL')).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('confirms before discarding unsaved edits on Escape', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const { onClose } = renderEditor();
+
+    const title = await screen.findByPlaceholderText('Memory title…');
+    fireEvent.change(title, { target: { value: 'Unsaved work' } });
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+
+    confirmSpy.mockReturnValue(true);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    confirmSpy.mockRestore();
+  });
+
+  it('rejects saving a completely empty draft', async () => {
+    const { onSave } = renderEditor();
+    await screen.findByPlaceholderText('Memory title…');
+
+    fireEvent.click(screen.getByRole('button', { name: /Save Memory/i }));
+    expect(onSave).not.toHaveBeenCalled();
+    expect(await screen.findByText(/enter a title or some content/i)).toBeTruthy();
+  });
 });

@@ -296,3 +296,39 @@ describe('apiService.importBatch', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+describe('apiService.reorderMemories', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+  });
+
+  it('posts only id and orderIndex to the reorder endpoint', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ success: true, count: 2 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await apiService.reorderMemories([
+      { id: 'b', orderIndex: 0 },
+      { id: 'a', orderIndex: 1 },
+    ]);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/memories.php?action=reorder');
+    const body = JSON.parse(String((fetchMock.mock.calls[0][1] as RequestInit).body));
+    expect(body).toEqual({
+      items: [
+        { id: 'b', orderIndex: 0 },
+        { id: 'a', orderIndex: 1 },
+      ],
+    });
+  });
+
+  it('skips the network call when the list is empty', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    await apiService.reorderMemories([]);
+
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});

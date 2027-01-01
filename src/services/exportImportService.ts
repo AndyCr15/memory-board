@@ -156,7 +156,8 @@ export const parseImportDocument = (text: string): ExportDocument => {
 };
 
 export const exportBackup = async (): Promise<void> => {
-  const memories = (await database.getMemories()).filter((memory) => memory.deletedAt == null);
+  // Fetch full memories (including deferred contentHtml) so backups are complete.
+  const memories = (await apiService.getMemories()).filter((memory) => memory.deletedAt == null);
   const document = buildExportDocument(memories);
   const json = JSON.stringify(document, null, 2);
   const blob = new Blob([json], { type: 'application/json;charset=utf-8' });

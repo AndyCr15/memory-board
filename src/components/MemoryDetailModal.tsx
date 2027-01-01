@@ -384,7 +384,9 @@ export const MemoryDetailModal: React.FC<MemoryDetailModalProps> = ({
         <div className="flex-1 overflow-y-auto min-h-0 p-6 bg-white">
 
           {/* Rich-text content */}
-          {sanitizedContent.trim() ? (
+          {memory.isSummary ? (
+            <p className="text-gray-400 italic text-sm">Loading content…</p>
+          ) : sanitizedContent.trim() ? (
             <div
               ref={contentRef}
               className="tiptap-content"

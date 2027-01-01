@@ -64,6 +64,8 @@ export interface Memory {
   updatedAt: number;
   /** Set when the memory is in Trash. Null or omitted means it is on the board. */
   deletedAt?: number | null;
+  /** True when loaded from `?view=summary` (contentHtml deferred until opened). */
+  isSummary?: boolean;
 }
 
 export const MEMORY_THEME_OPTIONS: MemoryTheme[] = [

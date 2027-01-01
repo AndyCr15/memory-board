@@ -454,13 +454,52 @@ export const MemoryEditorModal: React.FC<MemoryEditorModalProps> = ({
     }
   };
 
-  const handleSave = async () => {
-    if (!title.trim()) {
-      setError('Please enter a title for this memory.');
+  const hasUnsavedChanges = useCallback((): boolean => {
+    const currentTitle = title.trim();
+    const initialTitle = (memory?.title ?? '').trim();
+    if (currentTitle !== initialTitle) return true;
+
+    const initialTagsNorm = memory ? [...memory.tags] : [...(initialTags ?? [])];
+    if (tags.join('\0') !== initialTagsNorm.join('\0')) return true;
+    if (tagInput.trim().length > 0) return true;
+
+    const initialTheme = resolveMemoryTheme(memory?.colorTheme ?? DEFAULT_COLOR_THEME);
+    if (colorTheme !== initialTheme) return true;
+    if (isPinned !== (memory?.isPinned ?? false)) return true;
+
+    const initialAttIds = (memory?.attachments ?? []).map((a) => a.id).join('\0');
+    const currentAttIds = attachments.map((a) => a.id).join('\0');
+    if (currentAttIds !== initialAttIds) return true;
+
+    if (editor) {
+      const currentHtml = generateHTML(editor.getJSON(), SERIALISATION_EXTENSIONS);
+      const initialHtml = memory?.contentHtml ?? '';
+      if (currentHtml !== initialHtml) {
+        // Treat empty TipTap paragraph as equivalent to empty initial HTML for new notes.
+        const isEmptyBoth =
+          initialHtml === '' && currentHtml === '<p></p>';
+        if (!isEmptyBoth) return true;
+      }
+    }
+
+    return false;
+  }, [title, tags, tagInput, colorTheme, isPinned, attachments, editor, memory, initialTags]);
+
+  const requestClose = useCallback(() => {
+    if (isSaving) return;
+    if (hasUnsavedChanges() && !window.confirm('Discard unsaved changes?')) {
       return;
     }
+    onClose();
+  }, [isSaving, hasUnsavedChanges, onClose]);
+
+  const handleSave = async () => {
     const snapshot = collectDraft();
     if (!snapshot) return;
+    if (!snapshot.viable) {
+      setError('Please enter a title or some content before saving.');
+      return;
+    }
     await persistDraft(snapshot.memory);
   };
 
@@ -480,14 +519,21 @@ export const MemoryEditorModal: React.FC<MemoryEditorModalProps> = ({
     await persistDraft(snapshot.memory);
   };
 
-  // Close on Escape key
+  // Close inline link prompt first on Escape; otherwise confirm before discarding edits.
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key !== 'Escape') return;
+      if (linkPromptOpen) {
+        e.preventDefault();
+        setLinkPromptOpen(false);
+        setLinkUrl('');
+        return;
+      }
+      requestClose();
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [onClose]);
+  }, [linkPromptOpen, requestClose]);
 
   // ---- Render -------------------------------------------------------------
 
@@ -540,7 +586,7 @@ export const MemoryEditorModal: React.FC<MemoryEditorModalProps> = ({
               </button>
               <button
                 type="button"
-                onClick={onClose}
+                onClick={requestClose}
                 className="theme-header-fg shrink-0 w-8 h-8 text-2xl leading-none transition-colors hover:opacity-70"
                 title="Close (Esc)"
                 aria-label="Close modal"

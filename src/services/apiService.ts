@@ -268,14 +268,16 @@ class ApiService {
     }
   }
 
-  public async getMemories(): Promise<Memory[]> {
+  public async getMemories(options: { summary?: boolean } = {}): Promise<Memory[]> {
     // Best-effort retry of any offline saves/deletes before pulling server state.
     await this.syncPendingChanges().catch(() => {});
 
+    const url = options.summary ? '/api/memories.php?view=summary' : '/api/memories.php';
     let remoteMemories: Memory[] | null = null;
     try {
-      const res = await timed('load: GET memories (server response)', () =>
-        this.fetchWithAuth('/api/memories.php'),
+      const res = await timed(
+        options.summary ? 'load: GET memories summary' : 'load: GET memories (server response)',
+        () => this.fetchWithAuth(url),
       );
       logServerTiming('load: GET memories', res);
       if (!res.ok) {
@@ -302,12 +304,33 @@ class ApiService {
     const loaded = remoteMemories ?? [];
     await timed('load: write IndexedDB cache', () => this.writeActiveCache(loaded));
 
-    // Preserve any still-unsynced local mutations in the returned board list.
+    // Preserve any still-unsynced local mutations or cached full contentHtml.
     const pending = await database.getPendingSync().catch(() => []);
-    if (pending.length === 0) {
+    if (!options.summary && pending.length === 0) {
       return loaded.filter((memory) => memory.deletedAt == null);
     }
     return database.getAllMemories();
+  }
+
+  /**
+   * Fetches a single full memory (including contentHtml) and caches it in IndexedDB.
+   */
+  public async getMemory(id: string): Promise<Memory | null> {
+    try {
+      const res = await timed('load: GET memory detail', () =>
+        this.fetchWithAuth(`/api/memories.php?id=${encodeURIComponent(id)}`),
+      );
+      if (res.status === 404) return null;
+      if (!res.ok) {
+        throw new Error(`Server returned status: ${res.status}`);
+      }
+      const full = (await res.json()) as Memory;
+      await database.putMemory({ ...full, isSummary: false });
+      return { ...full, isSummary: false };
+    } catch (err) {
+      console.warn('Unable to load full memory; falling back to IndexedDB', err);
+      return (await database.getMemoryById(id)) ?? null;
+    }
   }
 
   /**
@@ -505,6 +528,21 @@ class ApiService {
     });
     if (!res.ok) {
       throw new Error(`Failed to rename tag: ${res.status}`);
+    }
+  }
+
+  /** Updates only orderIndex for many memories in a single server transaction. */
+  public async reorderMemories(
+    items: Array<{ id: string; orderIndex: number }>,
+  ): Promise<void> {
+    if (items.length === 0) return;
+    const res = await this.fetchWithAuth('/api/memories.php?action=reorder', {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify({ items }),
+    });
+    if (!res.ok) {
+      throw new Error(`Failed to reorder memories: ${res.status}`);
     }
   }
 

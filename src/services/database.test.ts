@@ -158,4 +158,35 @@ describe('database trash and broken cache', () => {
     expect((await database.getAllMemories()).find((m) => m.id === 'offline-edit')?.title)
       .toBe('Synced server copy');
   });
+
+  it('preserves cached full contentHtml when refreshing with matching summary rows', async () => {
+    await database.switchTenant(1);
+    await database.putMemory({
+      ...memory('full-1', 'With HTML'),
+      contentHtml: '<p>Full body</p>',
+      isSummary: false,
+      updatedAt: 50,
+    });
+
+    await database.replaceAllMemories([
+      {
+        ...memory('full-1', 'With HTML'),
+        contentHtml: '',
+        isSummary: true,
+        updatedAt: 50,
+      },
+      {
+        ...memory('sum-2', 'Never opened'),
+        contentHtml: '',
+        isSummary: true,
+        updatedAt: 60,
+      },
+    ]);
+
+    const rows = await database.getAllMemories();
+    const byId = new Map(rows.map((m) => [m.id, m]));
+    expect(byId.get('full-1')?.contentHtml).toBe('<p>Full body</p>');
+    expect(byId.get('full-1')?.isSummary).toBe(false);
+    expect(byId.get('sum-2')?.isSummary).toBe(true);
+  });
 });
