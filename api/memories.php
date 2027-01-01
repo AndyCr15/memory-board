@@ -8,15 +8,34 @@ header('Content-Type: application/json; charset=UTF-8');
 $principal = requireAuthenticatedPrincipal();
 $userId = $principal['userId'];
 $authType = $principal['authType'];
+$authScope = $principal['scope'];
 timingMark('auth-session');
 $pdo = getDatabaseConnection();
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
-// Read-only API tokens may only list active memories via GET.
-if ($authType === 'token' && ($method !== 'GET' || (string) ($_GET['view'] ?? '') === 'trash')) {
-    http_response_code(403);
-    echo json_encode(['error' => 'API tokens are read-only']);
-    exit;
+// Enforce API token scopes:
+// - 'read'       → GET active memories only
+// - 'read_write' → GET active memories + POST/PUT upsert (no DELETE, trash, batch, or empty-trash)
+if ($authType === 'token') {
+    $isTrashView = (string) ($_GET['view'] ?? '') === 'trash';
+    $action = (string) ($_GET['action'] ?? '');
+    if ($authScope === 'read' && ($method !== 'GET' || $isTrashView)) {
+        http_response_code(403);
+        echo json_encode(['error' => 'API token is read-only']);
+        exit;
+    }
+    if (
+        $authScope === 'read_write'
+        && (
+            $isTrashView
+            || $method === 'DELETE'
+            || ($action !== '' && $action !== 'rename-tag')
+        )
+    ) {
+        http_response_code(403);
+        echo json_encode(['error' => 'Action not permitted for API token']);
+        exit;
+    }
 }
 
 switch ($method) {

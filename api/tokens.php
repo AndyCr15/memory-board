@@ -28,7 +28,7 @@ switch ($method) {
 
 function handleListTokens(PDO $pdo, int $userId): void {
     $stmt = $pdo->prepare(
-        'SELECT id, name, tokenPrefix, createdAt, lastUsedAt
+        'SELECT id, name, scope, tokenPrefix, createdAt, lastUsedAt
          FROM api_tokens
          WHERE userId = :userId AND revokedAt IS NULL
          ORDER BY createdAt DESC'
@@ -40,6 +40,7 @@ function handleListTokens(PDO $pdo, int $userId): void {
         return [
             'id' => (int) $row['id'],
             'name' => (string) $row['name'],
+            'scope' => ($row['scope'] ?? 'read') === 'read_write' ? 'read_write' : 'read',
             'tokenPrefix' => (string) $row['tokenPrefix'],
             'createdAt' => (int) $row['createdAt'],
             'lastUsedAt' => $row['lastUsedAt'] !== null ? (int) $row['lastUsedAt'] : null,
@@ -53,6 +54,8 @@ function handleCreateToken(PDO $pdo, int $userId): void {
     $raw = file_get_contents('php://input');
     $data = json_decode(is_string($raw) ? $raw : '', true);
     $name = is_array($data) ? trim((string) ($data['name'] ?? '')) : '';
+    $rawScope = is_array($data) ? (string) ($data['scope'] ?? 'read') : 'read';
+    $scope = $rawScope === 'read_write' ? 'read_write' : 'read';
 
     if ($name === '' || strlen($name) > 100) {
         http_response_code(400);
@@ -66,11 +69,12 @@ function handleCreateToken(PDO $pdo, int $userId): void {
     $createdAt = (int) round(microtime(true) * 1000);
 
     $stmt = $pdo->prepare(
-        'INSERT INTO api_tokens (userId, name, tokenPrefix, tokenHash, createdAt)
-         VALUES (:userId, :name, :tokenPrefix, :tokenHash, :createdAt)'
+        'INSERT INTO api_tokens (userId, name, scope, tokenPrefix, tokenHash, createdAt)
+         VALUES (:userId, :name, :scope, :tokenPrefix, :tokenHash, :createdAt)'
     );
     $stmt->bindValue(':userId', $userId, PDO::PARAM_INT);
     $stmt->bindValue(':name', $name, PDO::PARAM_STR);
+    $stmt->bindValue(':scope', $scope, PDO::PARAM_STR);
     $stmt->bindValue(':tokenPrefix', $tokenPrefix, PDO::PARAM_STR);
     $stmt->bindValue(':tokenHash', $tokenHash, PDO::PARAM_STR);
     $stmt->bindValue(':createdAt', $createdAt, PDO::PARAM_INT);
@@ -80,6 +84,7 @@ function handleCreateToken(PDO $pdo, int $userId): void {
     echo json_encode([
         'id' => (int) $pdo->lastInsertId(),
         'name' => $name,
+        'scope' => $scope,
         'tokenPrefix' => $tokenPrefix,
         'token' => $token, // Shown once only; only SHA-256 hash is stored.
         'createdAt' => $createdAt,

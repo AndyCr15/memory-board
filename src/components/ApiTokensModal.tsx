@@ -1,5 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { apiService, type ApiTokenInfo, type CreatedApiToken } from '../services/apiService';
+import {
+  apiService,
+  type ApiTokenInfo,
+  type ApiTokenScope,
+  type CreatedApiToken,
+} from '../services/apiService';
 
 interface ApiTokensModalProps {
   onClose: () => void;
@@ -20,6 +25,7 @@ export const ApiTokensModal: React.FC<ApiTokensModalProps> = ({ onClose }) => {
   const [tokens, setTokens] = useState<ApiTokenInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [name, setName] = useState('Claude');
+  const [scope, setScope] = useState<ApiTokenScope>('read_write');
   const [creating, setCreating] = useState(false);
   const [createdToken, setCreatedToken] = useState<CreatedApiToken | null>(null);
   const [copied, setCopied] = useState(false);
@@ -52,12 +58,13 @@ export const ApiTokensModal: React.FC<ApiTokensModalProps> = ({ onClose }) => {
     setError(null);
     setCopied(false);
     try {
-      const token = await apiService.createApiToken(trimmed);
+      const token = await apiService.createApiToken(trimmed, scope);
       setCreatedToken(token);
       setTokens((current) => [
         {
           id: token.id,
           name: token.name,
+          scope: token.scope,
           tokenPrefix: token.tokenPrefix,
           createdAt: token.createdAt,
           lastUsedAt: token.lastUsedAt,
@@ -112,10 +119,10 @@ export const ApiTokensModal: React.FC<ApiTokensModalProps> = ({ onClose }) => {
         <div className="flex items-start justify-between gap-3 mb-3">
           <div>
             <h2 id="api-tokens-title" className="text-lg font-semibold text-gray-800">
-              API Tokens (Read-Only)
+              API Tokens
             </h2>
             <p className="text-xs text-gray-500 mt-0.5">
-              Give tools like Claude read-only access to your memories via <code>Authorization: Bearer</code>.
+              Give tools like Claude read-only or read &amp; write access via <code>Authorization: Bearer</code>.
             </p>
           </div>
           <button
@@ -128,15 +135,24 @@ export const ApiTokensModal: React.FC<ApiTokensModalProps> = ({ onClose }) => {
           </button>
         </div>
 
-        <form onSubmit={(e) => { void handleCreate(e); }} className="flex gap-2 mb-4">
+        <form onSubmit={(e) => { void handleCreate(e); }} className="flex flex-wrap gap-2 mb-4">
           <input
             type="text"
             value={name}
             onChange={(event) => setName(event.target.value)}
             placeholder="Token name (e.g. Claude)"
             maxLength={100}
-            className="flex-1 py-2 px-3 text-sm border border-gray-200 rounded-lg"
+            className="flex-1 min-w-[140px] py-2 px-3 text-sm border border-gray-200 rounded-lg"
           />
+          <select
+            aria-label="Token scope"
+            value={scope}
+            onChange={(event) => setScope(event.target.value as ApiTokenScope)}
+            className="py-2 px-2.5 text-sm border border-gray-200 rounded-lg bg-white"
+          >
+            <option value="read_write">Read &amp; write</option>
+            <option value="read">Read-only</option>
+          </select>
           <button
             type="submit"
             disabled={creating}
@@ -180,7 +196,18 @@ export const ApiTokensModal: React.FC<ApiTokensModalProps> = ({ onClose }) => {
             {tokens.map((token) => (
               <li key={token.id} className="flex items-center gap-3 px-3 py-2.5 text-sm">
                 <div className="min-w-0 flex-1">
-                  <p className="font-medium text-gray-800 truncate">{token.name}</p>
+                  <div className="flex items-center gap-2">
+                    <p className="font-medium text-gray-800 truncate">{token.name}</p>
+                    <span
+                      className={`text-[11px] font-medium px-1.5 py-0.5 rounded-full shrink-0 ${
+                        token.scope === 'read_write'
+                          ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                          : 'bg-gray-100 text-gray-600 border border-gray-200'
+                      }`}
+                    >
+                      {token.scope === 'read_write' ? 'Read & write' : 'Read-only'}
+                    </span>
+                  </div>
                   <p className="text-xs text-gray-400">
                     <code>{token.tokenPrefix}…</code> · Last used: {formatTimestamp(token.lastUsedAt)}
                   </p>

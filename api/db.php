@@ -108,12 +108,14 @@ function readBearerToken(): ?string {
 }
 
 /**
- * Validates a read-only API token and returns its owning userId, or null.
+ * Validates an API token and returns its owning userId and scope, or null.
+ *
+ * @return array{userId: int, scope: 'read'|'read_write'}|null
  */
-function authenticateApiToken(PDO $pdo, string $token): ?int {
+function authenticateApiToken(PDO $pdo, string $token): ?array {
     $hash = hash('sha256', $token);
     $stmt = $pdo->prepare(
-        'SELECT id, userId FROM api_tokens WHERE tokenHash = :tokenHash AND revokedAt IS NULL LIMIT 1'
+        'SELECT id, userId, scope FROM api_tokens WHERE tokenHash = :tokenHash AND revokedAt IS NULL LIMIT 1'
     );
     $stmt->bindValue(':tokenHash', $hash, PDO::PARAM_STR);
     $stmt->execute();
@@ -128,32 +130,41 @@ function authenticateApiToken(PDO $pdo, string $token): ?int {
         $touch->bindValue(':id', (int) $row['id'], PDO::PARAM_INT);
         $touch->execute();
     } catch (Throwable $e) {
-        // Non-fatal: still allow the authenticated read.
+        // Non-fatal: still allow the authenticated request.
     }
 
-    return (int) $row['userId'];
+    $scope = ($row['scope'] ?? 'read') === 'read_write' ? 'read_write' : 'read';
+    return ['userId' => (int) $row['userId'], 'scope' => $scope];
 }
 
 /**
- * Authenticates either a read-only Bearer API token or a normal browser session.
+ * Authenticates either a Bearer API token or a normal browser session.
  *
- * @return array{userId: int, authType: 'session'|'token'}
+ * @return array{userId: int, authType: 'session'|'token', scope: 'read'|'read_write'|'session'}
  */
 function requireAuthenticatedPrincipal(): array {
     $bearer = readBearerToken();
     if ($bearer !== null) {
         $pdo = getDatabaseConnection();
-        $tokenUserId = authenticateApiToken($pdo, $bearer);
-        if ($tokenUserId === null) {
+        $tokenAuth = authenticateApiToken($pdo, $bearer);
+        if ($tokenAuth === null) {
             http_response_code(401);
             header('Content-Type: application/json; charset=UTF-8');
             echo json_encode(['error' => 'Invalid or revoked API token']);
             exit;
         }
-        return ['userId' => $tokenUserId, 'authType' => 'token'];
+        return [
+            'userId' => $tokenAuth['userId'],
+            'authType' => 'token',
+            'scope' => $tokenAuth['scope'],
+        ];
     }
 
-    return ['userId' => requireAuthenticatedUserId(), 'authType' => 'session'];
+    return [
+        'userId' => requireAuthenticatedUserId(),
+        'authType' => 'session',
+        'scope' => 'session',
+    ];
 }
 
 /**
@@ -254,6 +265,7 @@ function initializeDatabaseSchema(PDO $pdo): void {
             id INT AUTO_INCREMENT PRIMARY KEY,
             userId INT NOT NULL,
             name VARCHAR(100) NOT NULL,
+            scope VARCHAR(20) NOT NULL DEFAULT 'read',
             tokenPrefix VARCHAR(12) NOT NULL,
             tokenHash VARCHAR(64) NOT NULL UNIQUE,
             createdAt BIGINT NOT NULL,
@@ -263,4 +275,14 @@ function initializeDatabaseSchema(PDO $pdo): void {
             INDEX idx_api_tokens_user (userId, revokedAt)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
     );
+
+    // Upgrade api_tokens tables created before scopes existed.
+    try {
+        $scopeCol = $pdo->query("SHOW COLUMNS FROM api_tokens LIKE 'scope'");
+        if ($scopeCol === false || $scopeCol->fetch() === false) {
+            $pdo->exec("ALTER TABLE api_tokens ADD COLUMN scope VARCHAR(20) NOT NULL DEFAULT 'read' AFTER name");
+        }
+    } catch (Throwable $e) {
+        // Leave the connection usable.
+    }
 }

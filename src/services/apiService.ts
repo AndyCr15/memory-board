@@ -25,9 +25,12 @@ export interface AuthResponse {
   userId?: number;
 }
 
+export type ApiTokenScope = 'read' | 'read_write';
+
 export interface ApiTokenInfo {
   id: number;
   name: string;
+  scope: ApiTokenScope;
   tokenPrefix: string;
   createdAt: number;
   lastUsedAt: number | null;
@@ -525,11 +528,14 @@ class ApiService {
     return (await res.json()) as ApiTokenInfo[];
   }
 
-  public async createApiToken(name: string): Promise<CreatedApiToken> {
+  public async createApiToken(
+    name: string,
+    scope: ApiTokenScope = 'read',
+  ): Promise<CreatedApiToken> {
     const res = await this.fetchWithAuth('/api/tokens.php', {
       method: 'POST',
       headers: jsonHeaders,
-      body: JSON.stringify({ name }),
+      body: JSON.stringify({ name, scope }),
     });
     const data = (await res.json().catch(() => ({}))) as CreatedApiToken & { error?: string };
     if (!res.ok) {
