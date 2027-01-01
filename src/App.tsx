@@ -23,6 +23,7 @@ import { Board, filterMemories, sortMemories } from './components/Board';
 import { FilterBar } from './components/FilterBar';
 import { SettingsMenu } from './components/SettingsMenu';
 import { EditTagsModal } from './components/EditTagsModal';
+import { ApiTokensModal } from './components/ApiTokensModal';
 import { MemoryEditorModal } from './components/MemoryEditorModal';
 import { TrashView } from './components/TrashView';
 import { MemoryDetailModal } from './components/MemoryDetailModal';
@@ -54,6 +55,7 @@ const App: React.FC = () => {
   const [trashOpen, setTrashOpen] = useState(false);
   const [trash, setTrash] = useState<Memory[]>([]);
   const [editTagsOpen, setEditTagsOpen] = useState(false);
+  const [apiTokensOpen, setApiTokensOpen] = useState(false);
   const [sessionUsername, setSessionUsername] = useState<string | null>(
     apiService.currentUsername,
   );
@@ -80,6 +82,17 @@ const App: React.FC = () => {
 
   useEffect(() => {
     void loadMemories();
+  }, [loadMemories]);
+
+  // Retry any offline saves/deletes automatically when the browser reconnects.
+  useEffect(() => {
+    const onOnline = () => {
+      void apiService.syncPendingChanges().then((synced) => {
+        if (synced > 0) void loadMemories();
+      });
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
   }, [loadMemories]);
 
   useEffect(() => {
@@ -344,6 +357,7 @@ const App: React.FC = () => {
               onImportMarkdown={(file) => { void handleImportMarkdown(file); }}
               onExport={() => { void handleExport(); }}
               onEditTags={() => setEditTagsOpen(true)}
+              onApiTokens={() => setApiTokensOpen(true)}
               onLogout={() => { void apiService.logout(); }}
             />
           </div>
@@ -476,6 +490,10 @@ const App: React.FC = () => {
             await loadMemories();
           }}
         />
+      )}
+
+      {apiTokensOpen && (
+        <ApiTokensModal onClose={() => setApiTokensOpen(false)} />
       )}
 
       {editorOpen && (

@@ -11,6 +11,7 @@ import Dexie from 'dexie';
 import type { Memory } from '../types/memory';
 import {
   MemoryBoardDB,
+  type PendingSyncRecord,
   readAllMemories,
   writeMemory,
   removeMemory,
@@ -22,10 +23,14 @@ import {
   clearMemoryDeleted,
   removeTrashedMemories,
   writeMemoriesBulk,
+  markPendingSync as writePendingSync,
+  clearPendingSync as deletePendingSync,
+  readPendingSync,
   tenantDatabaseName,
   DEFAULT_COLOR_THEME,
 } from '../db/database';
 
+export type { PendingSyncRecord };
 export { DEFAULT_COLOR_THEME, tenantDatabaseName };
 
 class TenantDatabase {
@@ -139,6 +144,31 @@ class TenantDatabase {
   async replaceAllMemories(memories: Memory[]): Promise<void> {
     if (!this.active) return;
     await replaceAllInDatabase(this.active, memories);
+  }
+
+  async markPendingSync(
+    id: string,
+    action: 'upsert' | 'delete',
+    updatedAt: number,
+  ): Promise<void> {
+    if (!this.active) return;
+    await writePendingSync(this.active, id, action, updatedAt);
+  }
+
+  async clearPendingSync(id: string): Promise<void> {
+    if (!this.active) return;
+    await deletePendingSync(this.active, id);
+  }
+
+  async getPendingSync(): Promise<PendingSyncRecord[]> {
+    if (!this.active) return [];
+    return readPendingSync(this.active);
+  }
+
+  async getMemoryById(id: string): Promise<Memory | undefined> {
+    if (!this.active) return undefined;
+    const all = await readAllMemories(this.active);
+    return all.find((memory) => memory.id === id);
   }
 
   /**

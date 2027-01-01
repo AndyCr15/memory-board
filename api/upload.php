@@ -38,11 +38,42 @@ finfo_close($finfo);
 $originalName = basename($file['name']);
 $extension = strtolower(pathinfo($originalName, PATHINFO_EXTENSION));
 
-// Whitelist of allowed extensions for additional protection
-$disallowedExtensions = ['php', 'phtml', 'html', 'htm', 'js', 'sh', 'pl', 'cgi'];
-if (in_array($extension, $disallowedExtensions, true)) {
+// Strict allowlist mapping safe extensions to permitted magic-byte MIME types.
+// Active web content (php, html, js, svg, xml, etc.) is intentionally excluded.
+$allowedTypes = [
+    'png'  => ['image/png'],
+    'jpg'  => ['image/jpeg'],
+    'jpeg' => ['image/jpeg'],
+    'gif'  => ['image/gif'],
+    'webp' => ['image/webp'],
+    'pdf'  => ['application/pdf'],
+    'txt'  => ['text/plain'],
+    'md'   => ['text/plain', 'text/markdown', 'text/x-markdown'],
+    'csv'  => ['text/plain', 'text/csv', 'application/csv'],
+    'json' => ['application/json', 'text/plain'],
+    'rtf'  => ['application/rtf', 'text/rtf', 'text/plain'],
+    'doc'  => ['application/msword', 'application/octet-stream'],
+    'docx' => ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/zip'],
+    'xls'  => ['application/vnd.ms-excel', 'application/octet-stream'],
+    'xlsx' => ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/zip'],
+    'ppt'  => ['application/vnd.ms-powerpoint', 'application/octet-stream'],
+    'pptx' => ['application/vnd.openxmlformats-officedocument.presentationml.presentation', 'application/zip'],
+    'odt'  => ['application/vnd.oasis.opendocument.text', 'application/zip'],
+    'ods'  => ['application/vnd.oasis.opendocument.spreadsheet', 'application/zip'],
+    'odp'  => ['application/vnd.oasis.opendocument.presentation', 'application/zip'],
+    'zip'  => ['application/zip', 'application/x-zip-compressed'],
+    'gz'   => ['application/gzip', 'application/x-gzip'],
+];
+
+if ($extension === '' || !isset($allowedTypes[$extension])) {
     http_response_code(400);
     echo json_encode(['error' => 'Disallowed file format']);
+    exit;
+}
+
+if (!is_string($mimeType) || !in_array($mimeType, $allowedTypes[$extension], true)) {
+    http_response_code(400);
+    echo json_encode(['error' => 'File content does not match allowed MIME type']);
     exit;
 }
 

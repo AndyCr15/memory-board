@@ -127,4 +127,35 @@ describe('database trash and broken cache', () => {
     await database.putMemory(memory('fresh', 'After reset'));
     expect((await database.getAllMemories()).map((item) => item.id)).toEqual(['fresh']);
   });
+
+  it('preserves pending offline upserts and deletes when replacing from server', async () => {
+    await database.switchTenant(1);
+    await database.putMemory(memory('offline-new', 'Created offline'));
+    await database.markPendingSync('offline-new', 'upsert', 10);
+
+    await database.putMemory(memory('offline-edit', 'Edited offline'));
+    await database.markPendingSync('offline-edit', 'upsert', 10);
+
+    await database.putMemory(memory('offline-del', 'Deleted offline'));
+    await database.markMemoryDeleted('offline-del', 20);
+    await database.markPendingSync('offline-del', 'delete', 20);
+
+    await database.replaceAllMemories([
+      memory('server-only', 'From server'),
+      memory('offline-edit', 'Older server copy'),
+      memory('offline-del', 'Still active on server'),
+    ]);
+
+    const active = await database.getAllMemories();
+    const byId = new Map(active.map((m) => [m.id, m.title]));
+    expect(byId.get('server-only')).toBe('From server');
+    expect(byId.get('offline-new')).toBe('Created offline');
+    expect(byId.get('offline-edit')).toBe('Edited offline');
+    expect(byId.has('offline-del')).toBe(false);
+
+    await database.clearPendingSync('offline-edit');
+    await database.replaceAllMemories([memory('offline-edit', 'Synced server copy')]);
+    expect((await database.getAllMemories()).find((m) => m.id === 'offline-edit')?.title)
+      .toBe('Synced server copy');
+  });
 });

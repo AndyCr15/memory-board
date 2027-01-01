@@ -15,18 +15,30 @@ export interface AttachmentRecord extends Omit<MemoryAttachment, 'data'> {
   data: Blob;
 }
 
+export interface PendingSyncRecord {
+  id: string;
+  action: 'upsert' | 'delete';
+  updatedAt: number;
+}
+
 export const tenantDatabaseName = (userId: number): string =>
   `memory_board_tenant_${userId}`;
 
 export class MemoryBoardDB extends Dexie {
   memories!: Table<MemoryRecord, string>;
   attachments!: Table<AttachmentRecord, string>;
+  pendingSync!: Table<PendingSyncRecord, string>;
 
   constructor(name: string) {
     super(name);
     this.version(1).stores({
       memories: 'id, createdAt, updatedAt, isPinned, orderIndex',
       attachments: 'id, memoryId',
+    });
+    this.version(2).stores({
+      memories: 'id, createdAt, updatedAt, isPinned, orderIndex',
+      attachments: 'id, memoryId',
+      pendingSync: 'id, action, updatedAt',
     });
   }
 }
@@ -153,23 +165,51 @@ export const removeTrashedMemories = async (db: MemoryBoardDB): Promise<void> =>
   });
 };
 
+export const markPendingSync = async (
+  db: MemoryBoardDB,
+  id: string,
+  action: 'upsert' | 'delete',
+  updatedAt: number,
+): Promise<void> => {
+  await db.pendingSync.put({ id, action, updatedAt });
+};
+
+export const clearPendingSync = async (
+  db: MemoryBoardDB,
+  id: string,
+): Promise<void> => {
+  await db.pendingSync.delete(id);
+};
+
+export const readPendingSync = async (
+  db: MemoryBoardDB,
+): Promise<PendingSyncRecord[]> => db.pendingSync.toArray();
+
 /**
  * Replace the active (not trashed) rows. Local Trash rows stay put unless
- * the server now lists that id as active again.
+ * the server now lists that id as active again. Unsynced local mutations
+ * tracked in `pendingSync` are preserved so offline saves/deletes are never
+ * overwritten by an older server snapshot.
  */
 export const replaceAllInDatabase = async (
   db: MemoryBoardDB,
   memories: Memory[],
 ): Promise<void> => {
-  await db.transaction('rw', db.memories, db.attachments, async () => {
-    const existing = await db.memories.toArray();
+  await db.transaction('rw', db.memories, db.attachments, db.pendingSync, async () => {
+    const [existing, pending] = await Promise.all([
+      db.memories.toArray(),
+      db.pendingSync.toArray(),
+    ]);
+    const pendingIds = new Set(pending.map((item) => item.id));
     const incomingIds = new Set(memories.map((memory) => memory.id));
     for (const row of existing) {
+      if (pendingIds.has(row.id)) continue;
       if (row.deletedAt != null && !incomingIds.has(row.id)) continue;
       await db.memories.delete(row.id);
       await db.attachments.where('memoryId').equals(row.id).delete();
     }
     for (const memory of memories) {
+      if (pendingIds.has(memory.id)) continue;
       await upsertMemoryRecords(db, { ...memory, deletedAt: null });
     }
   });

@@ -67,6 +67,8 @@ function getDatabaseConnection(): PDO {
 
 /**
  * Returns the authenticated tenant id or exits with HTTP 401.
+ * Session-only: API tokens are rejected here so they can never upload files
+ * or manage tokens.
  */
 function requireAuthenticatedUserId(): int {
     ensureAuthenticatedSession();
@@ -79,6 +81,79 @@ function requireAuthenticatedUserId(): int {
     }
 
     return (int) $_SESSION['userId'];
+}
+
+/**
+ * Extracts a Bearer token from the Authorization header across Apache/cPanel SAPIs.
+ */
+function readBearerToken(): ?string {
+    $header = (string) ($_SERVER['HTTP_AUTHORIZATION'] ?? ($_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? ''));
+    if ($header === '' && function_exists('getallheaders')) {
+        $headers = getallheaders();
+        if (is_array($headers)) {
+            foreach ($headers as $key => $value) {
+                if (strtolower((string) $key) === 'authorization') {
+                    $header = (string) $value;
+                    break;
+                }
+            }
+        }
+    }
+
+    if (preg_match('/^Bearer\s+(\S+)$/i', trim($header), $matches) !== 1) {
+        return null;
+    }
+
+    return $matches[1];
+}
+
+/**
+ * Validates a read-only API token and returns its owning userId, or null.
+ */
+function authenticateApiToken(PDO $pdo, string $token): ?int {
+    $hash = hash('sha256', $token);
+    $stmt = $pdo->prepare(
+        'SELECT id, userId FROM api_tokens WHERE tokenHash = :tokenHash AND revokedAt IS NULL LIMIT 1'
+    );
+    $stmt->bindValue(':tokenHash', $hash, PDO::PARAM_STR);
+    $stmt->execute();
+    $row = $stmt->fetch();
+    if ($row === false) {
+        return null;
+    }
+
+    try {
+        $touch = $pdo->prepare('UPDATE api_tokens SET lastUsedAt = :now WHERE id = :id');
+        $touch->bindValue(':now', (int) round(microtime(true) * 1000), PDO::PARAM_INT);
+        $touch->bindValue(':id', (int) $row['id'], PDO::PARAM_INT);
+        $touch->execute();
+    } catch (Throwable $e) {
+        // Non-fatal: still allow the authenticated read.
+    }
+
+    return (int) $row['userId'];
+}
+
+/**
+ * Authenticates either a read-only Bearer API token or a normal browser session.
+ *
+ * @return array{userId: int, authType: 'session'|'token'}
+ */
+function requireAuthenticatedPrincipal(): array {
+    $bearer = readBearerToken();
+    if ($bearer !== null) {
+        $pdo = getDatabaseConnection();
+        $tokenUserId = authenticateApiToken($pdo, $bearer);
+        if ($tokenUserId === null) {
+            http_response_code(401);
+            header('Content-Type: application/json; charset=UTF-8');
+            echo json_encode(['error' => 'Invalid or revoked API token']);
+            exit;
+        }
+        return ['userId' => $tokenUserId, 'authType' => 'token'];
+    }
+
+    return ['userId' => requireAuthenticatedUserId(), 'authType' => 'session'];
 }
 
 /**
@@ -173,4 +248,19 @@ function initializeDatabaseSchema(PDO $pdo): void {
     } catch (Throwable $e) {
         // Leave the connection usable.
     }
+
+    $pdo->exec(
+        "CREATE TABLE IF NOT EXISTS api_tokens (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            userId INT NOT NULL,
+            name VARCHAR(100) NOT NULL,
+            tokenPrefix VARCHAR(12) NOT NULL,
+            tokenHash VARCHAR(64) NOT NULL UNIQUE,
+            createdAt BIGINT NOT NULL,
+            lastUsedAt BIGINT NULL,
+            revokedAt BIGINT NULL,
+            FOREIGN KEY (userId) REFERENCES users(id) ON DELETE CASCADE,
+            INDEX idx_api_tokens_user (userId, revokedAt)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    );
 }

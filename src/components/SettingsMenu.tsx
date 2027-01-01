@@ -5,6 +5,7 @@ interface SettingsMenuProps {
   onImportMarkdown: (file: File) => void;
   onExport: () => void;
   onEditTags: () => void;
+  onApiTokens: () => void;
   onLogout: () => void;
 }
 
@@ -13,6 +14,7 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
   onImportMarkdown,
   onExport,
   onEditTags,
+  onApiTokens,
   onLogout,
 }) => {
   const [open, setOpen] = useState(false);
@@ -88,6 +90,14 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
             onClick={() => choose(onEditTags)}
           >
             Edit Tags
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="block w-full text-left px-3 py-2 text-sm text-gray-700 hover:bg-gray-50"
+            onClick={() => choose(onApiTokens)}
+          >
+            API Tokens
           </button>
           <div className="my-1 border-t border-gray-100" />
           <button

@@ -25,6 +25,18 @@ export interface AuthResponse {
   userId?: number;
 }
 
+export interface ApiTokenInfo {
+  id: number;
+  name: string;
+  tokenPrefix: string;
+  createdAt: number;
+  lastUsedAt: number | null;
+}
+
+export interface CreatedApiToken extends ApiTokenInfo {
+  token: string;
+}
+
 export class AuthApiError extends Error {
   readonly status: number;
 
@@ -254,6 +266,9 @@ class ApiService {
   }
 
   public async getMemories(): Promise<Memory[]> {
+    // Best-effort retry of any offline saves/deletes before pulling server state.
+    await this.syncPendingChanges().catch(() => {});
+
     let remoteMemories: Memory[] | null = null;
     try {
       const res = await timed('load: GET memories (server response)', () =>
@@ -283,7 +298,54 @@ class ApiService {
 
     const loaded = remoteMemories ?? [];
     await timed('load: write IndexedDB cache', () => this.writeActiveCache(loaded));
-    return loaded.filter((memory) => memory.deletedAt == null);
+
+    // Preserve any still-unsynced local mutations in the returned board list.
+    const pending = await database.getPendingSync().catch(() => []);
+    if (pending.length === 0) {
+      return loaded.filter((memory) => memory.deletedAt == null);
+    }
+    return database.getAllMemories();
+  }
+
+  /**
+   * Retries pending offline saves/deletes against the server.
+   * Returns the number of mutations that synced successfully.
+   */
+  public async syncPendingChanges(): Promise<number> {
+    const pending = await database.getPendingSync().catch(() => []);
+    if (pending.length === 0) return 0;
+
+    let syncedCount = 0;
+    for (const item of pending) {
+      try {
+        if (item.action === 'upsert') {
+          const local = await database.getMemoryById(item.id);
+          if (!local) {
+            await database.clearPendingSync(item.id);
+            continue;
+          }
+          const res = await this.fetchWithAuth('/api/memories.php', {
+            method: 'POST',
+            headers: jsonHeaders,
+            body: JSON.stringify(toApiPayload(local)),
+          });
+          if (!res.ok) continue;
+          await database.clearPendingSync(item.id);
+          syncedCount += 1;
+        } else if (item.action === 'delete') {
+          const res = await this.fetchWithAuth(
+            `/api/memories.php?id=${encodeURIComponent(item.id)}`,
+            { method: 'DELETE' },
+          );
+          if (!res.ok && res.status !== 404) continue;
+          await database.clearPendingSync(item.id);
+          syncedCount += 1;
+        }
+      } catch {
+        // Still offline — leave queued for the next attempt.
+      }
+    }
+    return syncedCount;
   }
 
   public async getTrash(): Promise<Memory[]> {
@@ -356,6 +418,11 @@ class ApiService {
       console.warn('Unable to sync save to server; persisting locally only', err);
     } finally {
       await timed('save: write IndexedDB', () => database.putMemory(memory));
+      if (synced) {
+        await database.clearPendingSync(memory.id).catch(() => {});
+      } else {
+        await database.markPendingSync(memory.id, 'upsert', memory.updatedAt).catch(() => {});
+      }
     }
     return synced;
   }
@@ -381,6 +448,7 @@ class ApiService {
 
   public async deleteMemory(id: string): Promise<void> {
     const deletedAt = Date.now();
+    let synced = false;
     try {
       const res = await this.fetchWithAuth(
         `/api/memories.php?id=${encodeURIComponent(id)}`,
@@ -390,10 +458,16 @@ class ApiService {
       if (!res.ok) {
         throw new Error(`Failed to delete memory on server: ${res.status}`);
       }
+      synced = true;
     } catch (err) {
       console.warn('Unable to sync deletion to server; moving to local Trash', err);
     } finally {
       await database.markMemoryDeleted(id, deletedAt);
+      if (synced) {
+        await database.clearPendingSync(id).catch(() => {});
+      } else {
+        await database.markPendingSync(id, 'delete', deletedAt).catch(() => {});
+      }
     }
   }
 
@@ -441,6 +515,37 @@ class ApiService {
       throw new Error(`Failed to empty Trash: ${res.status}`);
     }
     await database.deleteTrashedMemories();
+  }
+
+  public async listApiTokens(): Promise<ApiTokenInfo[]> {
+    const res = await this.fetchWithAuth('/api/tokens.php');
+    if (!res.ok) {
+      throw new Error(`Failed to load API tokens: ${res.status}`);
+    }
+    return (await res.json()) as ApiTokenInfo[];
+  }
+
+  public async createApiToken(name: string): Promise<CreatedApiToken> {
+    const res = await this.fetchWithAuth('/api/tokens.php', {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify({ name }),
+    });
+    const data = (await res.json().catch(() => ({}))) as CreatedApiToken & { error?: string };
+    if (!res.ok) {
+      throw new Error(data.error || `Failed to create API token: ${res.status}`);
+    }
+    return data;
+  }
+
+  public async revokeApiToken(id: number): Promise<void> {
+    const res = await this.fetchWithAuth(
+      `/api/tokens.php?id=${encodeURIComponent(String(id))}`,
+      { method: 'DELETE' },
+    );
+    if (!res.ok) {
+      throw new Error(`Failed to revoke API token: ${res.status}`);
+    }
   }
 
   /**

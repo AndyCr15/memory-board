@@ -5,14 +5,28 @@ require_once __DIR__ . '/db.php';
 
 header('Content-Type: application/json; charset=UTF-8');
 
-$userId = requireAuthenticatedUserId();
+$principal = requireAuthenticatedPrincipal();
+$userId = $principal['userId'];
+$authType = $principal['authType'];
 timingMark('auth-session');
 $pdo = getDatabaseConnection();
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
+// Read-only API tokens may only list active memories via GET.
+if ($authType === 'token' && ($method !== 'GET' || (string) ($_GET['view'] ?? '') === 'trash')) {
+    http_response_code(403);
+    echo json_encode(['error' => 'API tokens are read-only']);
+    exit;
+}
+
 switch ($method) {
     case 'GET':
-        handleListMemories($pdo, $userId, (string) ($_GET['view'] ?? '') === 'trash');
+        $query = trim((string) ($_GET['q'] ?? ''));
+        $tagParam = trim((string) ($_GET['tag'] ?? ''));
+        $tags = $tagParam === ''
+            ? []
+            : array_values(array_filter(array_map('normaliseTag', explode(',', $tagParam))));
+        handleListMemories($pdo, $userId, (string) ($_GET['view'] ?? '') === 'trash', $query, $tags);
         break;
     case 'POST':
     case 'PUT':
@@ -42,7 +56,7 @@ switch ($method) {
         break;
 }
 
-function handleListMemories(PDO $pdo, int $userId, bool $trash): void {
+function handleListMemories(PDO $pdo, int $userId, bool $trash, string $query = '', array $tagFilters = []): void {
     $deletedClause = $trash ? 'deletedAt IS NOT NULL' : 'deletedAt IS NULL';
     $stmt = $pdo->prepare(
         "SELECT * FROM memories WHERE userId = :userId AND {$deletedClause} ORDER BY isPinned DESC, updatedAt DESC"
@@ -70,6 +84,39 @@ function handleListMemories(PDO $pdo, int $userId, bool $trash): void {
         $row['colorTheme'] = (string) ($row['colorTheme'] ?? 'note-paper');
         return $row;
     }, $rows);
+
+    if ($query !== '') {
+        $needle = strtolower($query);
+        $memories = array_values(array_filter($memories, static function (array $m) use ($needle): bool {
+            if (stripos((string) ($m['title'] ?? ''), $needle) !== false) {
+                return true;
+            }
+            if (stripos((string) ($m['contentText'] ?? ''), $needle) !== false) {
+                return true;
+            }
+            foreach ($m['tags'] as $tag) {
+                if (is_string($tag) && stripos($tag, $needle) !== false) {
+                    return true;
+                }
+            }
+            return false;
+        }));
+    }
+
+    if (count($tagFilters) > 0) {
+        $memories = array_values(array_filter($memories, static function (array $m) use ($tagFilters): bool {
+            $memoryTags = array_map(
+                static fn ($t): string => is_string($t) ? normaliseTag($t) : '',
+                $m['tags']
+            );
+            foreach ($tagFilters as $required) {
+                if (!in_array($required, $memoryTags, true)) {
+                    return false;
+                }
+            }
+            return true;
+        }));
+    }
     timingMark('shape');
 
     $json = json_encode($memories);
@@ -390,6 +437,17 @@ function handleBatchImport(PDO $pdo, int $userId): void {
         static fn (array $a, array $b): int => strcmp((string) ($a['id'] ?? ''), (string) ($b['id'] ?? ''))
     );
 
+    $ids = [];
+    foreach ($memories as $memory) {
+        $id = (string) ($memory['id'] ?? '');
+        if ($id === '' || strlen($id) > 36) {
+            http_response_code(400);
+            echo json_encode(['error' => 'Invalid memory id']);
+            exit;
+        }
+        $ids[] = $id;
+    }
+
     $sql = "
         INSERT INTO memories (id, userId, title, contentHtml, contentText, tags, attachments, colorTheme, isPinned, orderIndex, createdAt, updatedAt)
         VALUES (:id, :userId, :title, :contentHtml, :contentText, :tags, :attachments, :colorTheme, :isPinned, :orderIndex, :createdAt, :updatedAt)
@@ -407,14 +465,26 @@ function handleBatchImport(PDO $pdo, int $userId): void {
 
     try {
         $pdo->beginTransaction();
+
+        // Verify ownership of any colliding IDs before inserting/updating.
+        if (count($ids) > 0) {
+            $placeholders = implode(',', array_fill(0, count($ids), '?'));
+            $ownerStmt = $pdo->prepare("SELECT id, userId FROM memories WHERE id IN ({$placeholders})");
+            $ownerStmt->execute($ids);
+            foreach ($ownerStmt->fetchAll() as $existing) {
+                if ((int) $existing['userId'] !== $userId) {
+                    $pdo->rollBack();
+                    http_response_code(403);
+                    echo json_encode(['error' => 'Forbidden']);
+                    exit;
+                }
+            }
+        }
+
         $stmt = $pdo->prepare($sql);
 
         foreach ($memories as $memory) {
-            $id = (string) ($memory['id'] ?? '');
-            if ($id === '') {
-                throw new InvalidArgumentException('Memory id is required');
-            }
-
+            $id = (string) $memory['id'];
             $now = (int) round(microtime(true) * 1000);
             $stmt->execute([
                 ':id'          => $id,
